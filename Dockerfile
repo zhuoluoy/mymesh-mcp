@@ -7,13 +7,23 @@ FROM rust:1-bookworm AS builder
 
 WORKDIR /usr/src/app
 
-# Pre-build dependencies for fast incremental Docker builds
+# Pre-build dependencies for fast incremental Docker builds.
+# Generate `pub use <crate> as _;` stubs from `[dependencies]` so Cargo 1.100+
+# (`cargo::unused_dependencies`) does not warn on the placeholder target.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src \
-    && echo "pub fn placeholder() {}" > src/lib.rs \
-    && echo "fn main() {}" > src/main.rs \
+    && awk '{ sub(/\r$/, ""); } \
+        depth == 0 && /^\[/ { in_deps = ($0 ~ /^\[dependencies\][ \t]*(#.*)?$/); next; } \
+        in_deps { \
+            if (depth == 0 && $0 ~ /^[A-Za-z0-9_-]+[ \t]*=/) { \
+                name = $0; sub(/[ \t]*=.*/, "", name); gsub(/-/, "_", name); \
+                print "pub use " name " as _;"; \
+            } \
+            depth += gsub(/[{]/, "{") - gsub(/[}]/, "}") + gsub(/\[/, "[") - gsub(/\]/, "]"); \
+        }' Cargo.toml > src/lib.rs \
+    && echo "use mymesh_mcp as _; fn main() {}" > src/main.rs \
     && cargo build --release --locked \
-    && rm -rf src
+    && rm -rf src target/release/.fingerprint/mymesh-mcp-* target/release/deps/*mymesh_mcp* target/release/deps/*mymesh-mcp* target/release/mymesh-mcp
 
 # Copy actual application source and compile
 COPY src ./src
