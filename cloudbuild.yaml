@@ -1,0 +1,36 @@
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'push'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}'
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: gcloud
+    args:
+      - 'run'
+      - 'deploy'
+      - '${_SERVICE}'
+      - '--image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}'
+      - '--region=${_REGION}'
+      - '--port=8080'
+      - '--quiet'
+      - '--set-env-vars=DEFAULT_TIMEZONE=${_TIMEZONE}'
+      - '--update-secrets=ICLOUD_USERNAME=${_ICLOUD_USERNAME_SECRET}:latest,ICLOUD_PASSWORD=${_ICLOUD_PASSWORD_SECRET}:latest'
+
+substitutions:
+  _SERVICE: mymesh-mcp
+  _REGION: us-west1
+  _REPO: cloud-run-source-deploy
+  _TIMEZONE: Asia/Shanghai
+  _ICLOUD_USERNAME_SECRET: icloud-username
+  _ICLOUD_PASSWORD_SECRET: icloud-password
+
+options:
+  logging: CLOUD_LOGGING_ONLY

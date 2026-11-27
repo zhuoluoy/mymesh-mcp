@@ -1,0 +1,13 @@
+/target
+.git
+.gitignore
+.env
+.env.*
+*.secret.json
+*.py
+__pycache__/
+*.md
+tests/
+deploy.ps1
+deploy.sh
+cloudbuild.yaml
