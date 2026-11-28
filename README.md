@@ -35,6 +35,9 @@
 - `icloud_add_calendar_event`：向指定名称的 iCloud 日历添加日程。
 - `icloud_list_calendar_events`：按时间窗口查询日历事件。
 
+### Apple iPhone 推送 (`bark_*`)
+- `bark_push_message`：通过 **Bark (Apple APNs)** 向你的 iPhone 秒级推送通知消息，支持标题、副标题、中断级别（`active` / `timeSensitive` / `passive` / `critical`）、点击跳转链接（`url`）、自动复制剪贴板（`auto_copy` / `copy`）、持续响铃（`call`）、通知分组（`group`）与多设备别名路由（`device`）。
+
 ---
 
 ## 挂载任意远端子 MCP 配置示例
@@ -100,21 +103,28 @@ cargo test
 > **注意**：Cloud Run 是**区域级（Regional）**服务，对应可用区 `us-west1-c` 的 Cloud Run 区域为 **`us-west1`**（部署脚本已默认设为 `us-west1`）。
 
 ### 1. 确认服务账号具备权限
-- 对 Secret Manager 中的 `icloud-username`、`icloud-password`（以及子 MCP 所引用的任何 Secret）授予 **`Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`)**。
+- 对 Secret Manager 中的 `icloud-username`、`icloud-password`、`bark-device-key`（以及子 MCP 所引用的任何 Secret）授予 **`Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`)**。
 - 若挂载了使用 `google_id_token` 的私有 Cloud Run 子 MCP，为 MyMesh 的运行服务账号授予目标子 MCP 的 **`Cloud Run Invoker` (`roles/run.invoker`)**。
 
-### 2. 一键源码部署
+### 2. 配置 Bark iPhone 推送密钥（可选）
+1. 在 iPhone App Store 安装免费开源应用 **Bark**，允许通知权限后复制首页的 **Device Key**（或整条示例 URL）。
+2. 本地测试时写入 `.env` 中的 `BARK_DEVICE_KEY=<你的Key>`；Cloud Run 部署时可存入 Secret Manager：
+   ```powershell
+   "你的BarkKey" | gcloud secrets create bark-device-key --data-file=-
+   ```
+
+### 3. 一键源码部署
 
 **Windows PowerShell (`deploy.ps1`)：**
 ```powershell
 $env:MYMESH_AUTH_TOKEN = "your-strong-random-token"
-.\deploy.ps1 -ProjectId "<你的GCP_PROJECT_ID>" -Region us-west1 -AllowUnauthenticated
+.\deploy.ps1 -ProjectId "<你的GCP_PROJECT_ID>" -Region us-west1 -BarkDeviceKeySecret bark-device-key -AllowUnauthenticated
 ```
 
 **Cloud Shell / Linux / macOS (`deploy.sh`)：**
 ```bash
 export MYMESH_AUTH_TOKEN="your-strong-random-token"
-PROJECT_ID="<你的GCP_PROJECT_ID>" REGION="us-west1" ALLOW_UNAUTH="true" bash ./deploy.sh
+PROJECT_ID="<你的GCP_PROJECT_ID>" REGION="us-west1" BARK_DEVICE_KEY_SECRET="bark-device-key" ALLOW_UNAUTH="true" bash ./deploy.sh
 ```
 
 ---

@@ -8,7 +8,7 @@ use axum::{
 use chrono_tz::Asia::Shanghai;
 use mymesh_mcp::{
     build_http_router,
-    config::{ICloudConfig, MeshConfig},
+    config::{BarkConfig, ICloudConfig, MeshConfig},
     install_crypto_provider,
     remotes::{RemoteAuthConfig, RemoteMcpConfig},
 };
@@ -278,6 +278,7 @@ async fn test_remote_sub_mcp_federation_tools_prompts_resources_and_fault_isolat
         allowed_hosts: vec![],
         stateful_sessions: false,
         icloud: ICloudConfig::default(),
+        bark: BarkConfig::default(),
         remotes: vec![
             RemoteMcpConfig {
                 id: "notes".to_string(),
