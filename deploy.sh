@@ -55,25 +55,32 @@ if [[ -n "${BARK_DEFAULT_GROUP:-}" ]]; then
 fi
 
 if [[ "${USE_SECRETS}" == "true" ]]; then
+  # iCloud secrets and MYMESH_CONFIG_JSON can be mounted together; individual env vars
+  # (e.g. ICLOUD_USERNAME) take priority over the same fields inside MYMESH_CONFIG_JSON.
+  # Set any *_SECRET variable to an empty string to skip mounting it.
+  SECRETS=()
+  if [[ -n "${ICLOUD_USERNAME_SECRET}" && -n "${ICLOUD_PASSWORD_SECRET}" ]]; then
+    SECRETS+=("ICLOUD_USERNAME=${ICLOUD_USERNAME_SECRET}:latest" "ICLOUD_PASSWORD=${ICLOUD_PASSWORD_SECRET}:latest")
+  fi
   if [[ -n "${CONFIG_SECRET}" ]]; then
-    SECRETS="MYMESH_CONFIG_JSON=${CONFIG_SECRET}:latest"
-  else
-    SECRETS="ICLOUD_USERNAME=${ICLOUD_USERNAME_SECRET}:latest,ICLOUD_PASSWORD=${ICLOUD_PASSWORD_SECRET}:latest"
+    SECRETS+=("MYMESH_CONFIG_JSON=${CONFIG_SECRET}:latest")
   fi
 
   if [[ -n "${BARK_DEVICE_KEY_SECRET}" ]]; then
-    SECRETS="${SECRETS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY_SECRET}:latest"
+    SECRETS+=("BARK_DEVICE_KEY=${BARK_DEVICE_KEY_SECRET}:latest")
   elif [[ -n "${BARK_DEVICE_KEY:-}" ]]; then
     ENV_VARS="${ENV_VARS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY}"
   fi
 
   if [[ -n "${AUTH_TOKEN_SECRET}" ]]; then
-    SECRETS="${SECRETS},MYMESH_AUTH_TOKEN=${AUTH_TOKEN_SECRET}:latest"
+    SECRETS+=("MYMESH_AUTH_TOKEN=${AUTH_TOKEN_SECRET}:latest")
   elif [[ -n "${MYMESH_AUTH_TOKEN:-}" ]]; then
     ENV_VARS="${ENV_VARS},MYMESH_AUTH_TOKEN=${MYMESH_AUTH_TOKEN}"
   fi
 
-  CMD_ARGS+=(--update-secrets "${SECRETS}")
+  if (( ${#SECRETS[@]} > 0 )); then
+    CMD_ARGS+=(--update-secrets "$(IFS=,; echo "${SECRETS[*]}")")
+  fi
 else
   HAS_ICLOUD="false"
   if [[ -n "${ICLOUD_USERNAME:-}" && -n "${ICLOUD_PASSWORD:-}" ]]; then
