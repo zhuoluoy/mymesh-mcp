@@ -11,9 +11,9 @@ ALLOW_UNAUTH="${ALLOW_UNAUTH:-false}"
 USE_SECRETS="${USE_SECRETS:-true}"
 ICLOUD_USERNAME_SECRET="${ICLOUD_USERNAME_SECRET:-icloud-username}"
 ICLOUD_PASSWORD_SECRET="${ICLOUD_PASSWORD_SECRET:-icloud-password}"
-BARK_DEVICE_KEY_SECRET="${BARK_DEVICE_KEY_SECRET:-}"
-AUTH_TOKEN_SECRET="${AUTH_TOKEN_SECRET:-}"
-CONFIG_SECRET="${CONFIG_SECRET:-}"
+BARK_DEVICE_KEY_SECRET="${BARK_DEVICE_KEY_SECRET:-bark-device-key}"
+AUTH_TOKEN_SECRET="${AUTH_TOKEN_SECRET:-mymesh-auth-token}"
+CONFIG_SECRET="${CONFIG_SECRET:-mymesh-config-json}"
 
 # Normalize Compute Engine zone (e.g. us-west1-c) -> Cloud Run region (us-west1)
 if [[ "${REGION}" =~ ^([a-z]+-[a-z]+[0-9]+)-[a-z]$ ]]; then

@@ -18,13 +18,13 @@
     [string]$ICloudPasswordSecret = "icloud-password",
 
     [Parameter(Mandatory = $false)]
-    [string]$BarkDeviceKeySecret = "",
+    [string]$BarkDeviceKeySecret = "bark-device-key",
 
     [Parameter(Mandatory = $false)]
-    [string]$AuthTokenSecret = "",
+    [string]$AuthTokenSecret = "mymesh-auth-token",
 
     [Parameter(Mandatory = $false)]
-    [string]$ConfigSecret = "",
+    [string]$ConfigSecret = "mymesh-config-json",
 
     [Parameter(Mandatory = $false)]
     [switch]$UseEnvVarsInsteadOfSecrets,
