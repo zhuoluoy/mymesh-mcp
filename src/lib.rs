@@ -1,8 +1,9 @@
 pub mod config;
 pub mod mcp;
+pub mod remotes;
 pub mod services;
 
-use crate::{config::MeshConfig, mcp::MyMeshServer};
+use crate::{config::MeshConfig, mcp::MyMeshServer, remotes::RemoteMcpHub};
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -54,11 +55,20 @@ pub fn init_runtime_env(use_stdio: bool) {
     }
 }
 
+pub fn build_mesh_server(config: Arc<MeshConfig>) -> Result<MyMeshServer, String> {
+    let remote_hub = Arc::new(RemoteMcpHub::new(config.remotes.clone())?);
+    let server = MyMeshServer::new(config, remote_hub.clone());
+    remote_hub.spawn_background_warmup(server.local_tool_names());
+    Ok(server)
+}
+
 pub async fn run_http_server(config: Arc<MeshConfig>) -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
     let shutdown_token = CancellationToken::new();
     let enabled = config.enabled_service_names();
-    let app = build_http_router(config.clone(), shutdown_token.child_token());
+    let enabled_remotes = config.enabled_remote_ids();
+    let app = build_http_router(config.clone(), shutdown_token.child_token())
+        .map_err(|e| anyhow::anyhow!(e))?;
 
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(
@@ -66,6 +76,7 @@ pub async fn run_http_server(config: Arc<MeshConfig>) -> anyhow::Result<()> {
         mcp_endpoint = %format!("http://{addr}/mcp"),
         health_endpoint = %format!("http://{addr}/health"),
         enabled_services = ?enabled,
+        enabled_remotes = ?enabled_remotes,
         stateful = config.stateful_sessions,
         auth_enabled = config.auth_token.is_some(),
         default_timezone = %config.default_timezone,
@@ -86,7 +97,7 @@ pub async fn run_http_server(config: Arc<MeshConfig>) -> anyhow::Result<()> {
 pub fn build_http_router(
     config: Arc<MeshConfig>,
     cancellation_token: CancellationToken,
-) -> Router {
+) -> Result<Router, String> {
     let mut mcp_http_config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(config.stateful_sessions)
         .with_json_response(!config.stateful_sessions)
@@ -98,8 +109,9 @@ pub fn build_http_router(
         mcp_http_config = mcp_http_config.with_allowed_hosts(config.allowed_hosts.clone());
     }
 
-    // Build the MyMeshServer instance once so `ToolRouter` composition happens upfront.
-    let template_server = MyMeshServer::new(config.clone());
+    let template_server = build_mesh_server(config.clone())?;
+    let health_hub = template_server.remote_hub.clone();
+
     let mcp_service = StreamableHttpService::new(
         move || Ok(template_server.clone()),
         Arc::new(LocalSessionManager::default()),
@@ -114,21 +126,29 @@ pub fn build_http_router(
         ));
 
     let health_config = config.clone();
-    Router::new()
+    Ok(Router::new()
         .route(
             "/",
             get({
                 let cfg = health_config.clone();
-                move || health_handler(cfg)
+                let hub = health_hub.clone();
+                move || health_handler(cfg, hub)
             }),
         )
-        .route("/health", get(move || health_handler(health_config)))
+        .route(
+            "/health",
+            get(move || health_handler(health_config, health_hub)),
+        )
         .nest("/mcp", mcp_router)
         .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http()))
 }
 
-async fn health_handler(config: Arc<MeshConfig>) -> impl IntoResponse {
+async fn health_handler(
+    config: Arc<MeshConfig>,
+    remote_hub: Arc<RemoteMcpHub>,
+) -> impl IntoResponse {
+    let remote_reports = remote_hub.status_reports().await;
     Json(serde_json::json!({
         "status": "ok",
         "service": "mymesh-mcp",
@@ -138,6 +158,7 @@ async fn health_handler(config: Arc<MeshConfig>) -> impl IntoResponse {
         "default_timezone": config.default_timezone.name(),
         "enabled_services": config.enabled_service_names(),
         "services": config.service_statuses(),
+        "remote_mcps": remote_reports,
     }))
 }
 

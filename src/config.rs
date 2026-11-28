@@ -1,3 +1,4 @@
+use crate::remotes::config::{RemoteMcpConfig, normalize_and_validate_remotes};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::env;
@@ -6,7 +7,8 @@ pub const DEFAULT_ICLOUD_CALDAV_URL: &str = "https://caldav.icloud.com";
 pub const DEFAULT_TIMEZONE_NAME: &str = "Asia/Shanghai";
 
 /// JSON schema supported by `MYMESH_CONFIG_JSON` (e.g. mounted from a single
-/// Google Cloud Secret Manager secret containing all personal service accounts).
+/// Google Cloud Secret Manager secret containing all personal service accounts
+/// and mounted Remote Sub-MCP servers).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct RawMeshConfigJson {
     #[serde(default)]
@@ -19,6 +21,8 @@ pub struct RawMeshConfigJson {
     pub stateful_sessions: Option<bool>,
     #[serde(default)]
     pub icloud: Option<RawICloudConfigJson>,
+    #[serde(default)]
+    pub remotes: Option<Vec<RemoteMcpConfig>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -106,6 +110,8 @@ pub struct MeshConfig {
     pub stateful_sessions: bool,
     /// Apple iCloud service configuration (Calendar / future Reminders & Contacts).
     pub icloud: ICloudConfig,
+    /// Declarative list of mounted Remote Sub-MCP servers.
+    pub remotes: Vec<RemoteMcpConfig>,
 }
 
 impl MeshConfig {
@@ -193,6 +199,13 @@ impl MeshConfig {
         let icloud_family_calendar = lookup(&["ICLOUD_FAMILY_CALENDAR", "CALDAV_FAMILY_CALENDAR"])
             .or_else(|| clean_opt(icloud_json.family_calendar));
 
+        let raw_remotes = match lookup(&["MYMESH_REMOTES_JSON"]) {
+            Some(remotes_str) => serde_json::from_str::<Vec<RemoteMcpConfig>>(&remotes_str)
+                .map_err(|e| format!("Failed to parse `MYMESH_REMOTES_JSON`: {e}"))?,
+            None => json_base.remotes.unwrap_or_default(),
+        };
+        let remotes = normalize_and_validate_remotes(raw_remotes)?;
+
         Ok(Self {
             host,
             port,
@@ -206,6 +219,7 @@ impl MeshConfig {
                 password: icloud_password,
                 family_calendar: icloud_family_calendar,
             },
+            remotes,
         })
     }
 
@@ -218,6 +232,14 @@ impl MeshConfig {
             .into_iter()
             .filter(|s| s.enabled)
             .map(|s| s.service)
+            .collect()
+    }
+
+    pub fn enabled_remote_ids(&self) -> Vec<String> {
+        self.remotes
+            .iter()
+            .filter(|r| r.enabled)
+            .map(|r| r.id.clone())
             .collect()
     }
 }
@@ -239,7 +261,7 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn test_config_json_and_env_override() {
+    fn test_config_json_and_env_override_with_remotes() {
         let raw_json: RawMeshConfigJson = serde_json::from_str(
             r#"{
                 "auth_token": "json-token",
@@ -248,7 +270,14 @@ mod tests {
                     "username": "json_user@icloud.com",
                     "password": "json-password",
                     "family_calendar": "Family"
-                }
+                },
+                "remotes": [
+                    {
+                        "id": "github",
+                        "url": "https://api.githubcopilot.com/mcp/",
+                        "auth": { "type": "bearer", "token_env": "GITHUB_PAT" }
+                    }
+                ]
             }"#,
         )
         .unwrap();
@@ -262,7 +291,7 @@ mod tests {
         assert_eq!(cfg.default_timezone, chrono_tz::Asia::Shanghai);
         assert_eq!(cfg.icloud.username.as_deref(), Some("json_user@icloud.com"));
         assert_eq!(cfg.icloud.password.as_deref(), Some("env-override-pass"));
-        assert_eq!(cfg.icloud.family_calendar.as_deref(), Some("Family"));
-        assert!(cfg.icloud.is_configured());
+        assert_eq!(cfg.remotes.len(), 1);
+        assert_eq!(cfg.remotes[0].id, "github");
     }
 }

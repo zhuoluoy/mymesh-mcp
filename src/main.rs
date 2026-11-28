@@ -1,6 +1,4 @@
-use mymesh_mcp::{
-    config::MeshConfig, init_runtime_env, mcp::MyMeshServer, run_http_server,
-};
+use mymesh_mcp::{build_mesh_server, config::MeshConfig, init_runtime_env, run_http_server};
 use rmcp::{ServiceExt, transport::stdio};
 use std::{env, sync::Arc};
 
@@ -19,17 +17,23 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let enabled = config.enabled_service_names();
-    if enabled.is_empty() {
+    let enabled_remotes = config.enabled_remote_ids();
+    if enabled.is_empty() && enabled_remotes.is_empty() {
         tracing::warn!(
-            "No personal service credentials configured yet; only `mymesh_status` will be exposed until a provider (e.g. ICLOUD_USERNAME + ICLOUD_PASSWORD or MYMESH_CONFIG_JSON) is set."
+            "No native service or remote MCP configured yet; only `mymesh_status` will be exposed until credentials or `remotes` are configured."
         );
     } else {
-        tracing::info!(?enabled, "Enabled MyMesh service providers");
+        tracing::info!(
+            native_services = ?enabled,
+            remote_mcps = ?enabled_remotes,
+            "Initialized MyMesh configuration"
+        );
     }
 
     if use_stdio {
         tracing::info!("Starting MyMesh MCP in stdio transport mode");
-        let service = MyMeshServer::new(config).serve(stdio()).await?;
+        let server = build_mesh_server(config).map_err(|e| anyhow::anyhow!(e))?;
+        let service = server.serve(stdio()).await?;
         service.waiting().await?;
         return Ok(());
     }

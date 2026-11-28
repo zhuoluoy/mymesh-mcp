@@ -1,34 +1,80 @@
 # MyMesh (`mymesh-mcp`)
 
-**MyMesh** 是使用 Rust + 官方 `rmcp` SDK + `axum` 构建的 **个人互联网服务统一网格（Personal Internet Services Mesh）MCP 服务器**。它将分散在不同云平台上的个人互联网账号（iCloud、邮箱、待办、笔记、通知等）编织成一个统一、轻量、无状态的远程 MCP 入口，原生支持一键部署到 **Google Cloud Run**。
+**MyMesh** 是使用 Rust + 官方 `rmcp` SDK + `axum` 构建的 **个人互联网服务统一网格（Personal Internet Services Mesh）MCP 服务器与远端 MCP 聚合网关**。它既内置高性能原生服务连接器（如 Apple iCloud CalDAV），又能将 **任意符合 Streamable HTTP 规范的远端 MCP Server 作为子 MCP（Sub-MCP）** 透明聚合到同一个入口下，原生支持一键部署到 **Google Cloud Run**。
 
 ---
 
 ## 核心设计亮点
 
-1. **模块化多服务网格架构 (`src/services/<provider>/`)**
-   - 每个厂商连接器独立封装配置与 `ToolRouter`，通过统一 `<provider>_<action>` 规范命名工具（如 `icloud_add_family_event`、`gmail_...`），支持同时接入多个同类平台而不冲突。
-2. **按需动态暴露工具（节省上下文 Token、防误调）**
-   - 仅当某个个人服务的凭证已完成配置时，才向 AI 客户端挂载暴露该厂商的工具；始终内置 `mymesh_status` 工具用于查看各服务接入状态。
-3. **环境变量 / Secret Manager 独立密钥 / 单 JSON 密钥灵活支持**
-   - 支持直接挂载 Secret Manager 中的独立密钥（如 `icloud-username`、`icloud-password`），也支持通过单个 `MYMESH_CONFIG_JSON` 统一管理所有个人服务配置。
-4. **Google Cloud Run 原生无状态设计**
-   - 默认启用无状态 Streamable HTTP 模式，天然适配 Cloud Run 水平扩缩容与缩容至 0（Scale-to-Zero）。
-   - 提供 `/health` 服务网格状态探针、Bearer Token 鉴权中间件、`SIGTERM` 优雅停机及多阶段 `distroless` 最小化安全镜像。
+1. **原生连接器 + 远端子 MCP 联邦双引擎**
+   - **本地原生服务 (`src/services/`)**：编译进单一二进制，极低延迟访问无官方 MCP 的协议（如 Apple iCloud CalDAV）。
+   - **远端子 MCP 聚合中心 (`src/remotes/`)**：通过声明式配置即可把 GitHub、Notion、自建私有 Cloud Run MCP 或 Google 官方远程 MCP 挂载为子节点，全量代理 **Tools、Prompts、Resources 与 Resource Templates**。
+2. **统一命名空间与零冲突路由**
+   - **Tools & Prompts**：自动映射为 `<id>_<name>`（若上游名称已带 `<id>_` 前缀则自动去重），支持 `include_tools`、`exclude_tools` 与 `read_only` 安全过滤。
+   - **Resources & Templates**：自动封装为 `mymesh://<id>/<original_uri>`，确定性 `O(1)` 路由并支持 RFC 6570 动态模板展开。
+3. **多模态服务端集中鉴权（零客户端密钥散落）**
+   - AI 客户端只需持有 `MYMESH_AUTH_TOKEN` 连接 MyMesh；各上游子 MCP 凭证由 MyMesh 在服务端集中注入：
+     - `bearer`：固定令牌、`token_env` 或 `${ENV_VAR}` 引用 Secret Manager 环境变量；
+     - `google_id_token`：通过 Cloud Run 元数据服务自动签发并缓存刷新 OIDC Identity Token（无缝调用 `--no-allow-unauthenticated` 私有 Cloud Run 子 MCP）；
+     - `google_access_token`：自动签发 Google OAuth2 Access Token 并支持注入 `X-Goog-User-Project`（无缝对接 Google 官方远程 MCP）；
+     - 自定义 `headers`：任意请求头及 `${ENV_VAR}` 占位符展开。
+4. **故障隔离与 Cloud Run 无状态扩缩容适配**
+   - 后台非阻塞预热、TTL 目录缓存、上游 `list_changed` 实时失效感知、单节点独立超时与断线自动重连；任一子 MCP 故障绝不阻塞其他服务或 `/health` 探针。
 
 ---
 
-## 当前已内置服务与工具
+## 内置工具一览
 
-### 系统核心 (`core`)
-- `mymesh_status`：查看 MyMesh 当前运行状态、默认时区，以及各个人互联网服务的启用情况与已挂载工具。
+### 系统网格管理
+- `mymesh_status`：查看原生服务与所有已配置远端子 MCP 的连接状态、延迟、缓存工具/Prompt/Resource 数量及最近错误。
+- `mymesh_refresh_remotes`：当配置了远端子 MCP 时自动启用，支持强制重连并刷新指定 `remote_id` 或全部子 MCP 的目录缓存。
 
 ### Apple iCloud (`icloud_*`)
-> 需配置 `ICLOUD_USERNAME` + `ICLOUD_PASSWORD`（在 [appleid.apple.com](https://appleid.apple.com) 生成的 App 专用密码）或 `MYMESH_CONFIG_JSON` 中的 `icloud` 字段。
-- `icloud_add_family_event`：连接 iCloud CalDAV，自动发现并锁定 **“家庭” / `Family`** 共享日历创建日程（未传 `end_time` 默认持续 60 分钟，支持中文 75 字节安全折行、本地时区解析及全天事件）。
-- `icloud_list_calendars`：列出当前 iCloud 账户下所有支持 `VEVENT` 的日历（自动过滤 `Inbox` 与 `VTODO` 提醒事项列表）。
-- `icloud_add_calendar_event`：向指定名称的 iCloud 日历添加日程事件。
-- `icloud_list_calendar_events`：查询家庭共享日历或指定日历在给定时间段内的日程。
+- `icloud_add_family_event`：自动发现并锁定 **“家庭” / `Family`** 共享日历创建日程。
+- `icloud_list_calendars`：列出账户下所有支持 `VEVENT` 的日历。
+- `icloud_add_calendar_event`：向指定名称的 iCloud 日历添加日程。
+- `icloud_list_calendar_events`：按时间窗口查询日历事件。
+
+---
+
+## 挂载任意远端子 MCP 配置示例
+
+你可以通过独立环境变量 `MYMESH_REMOTES_JSON`（推荐与现有的 `icloud-username` / `icloud-password` 独立 Secret 搭配使用），或在 `MYMESH_CONFIG_JSON` 的 `"remotes"` 数组中声明任意数量的子 MCP：
+
+```json
+[
+  {
+    "id": "github",
+    "display_name": "GitHub Copilot MCP",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "auth": {
+      "type": "bearer",
+      "token_env": "GITHUB_MCP_PAT"
+    },
+    "exclude_tools": ["delete_repository"],
+    "request_timeout_secs": 30,
+    "catalog_ttl_secs": 300
+  },
+  {
+    "id": "notes",
+    "display_name": "Private Cloud Run Notes MCP",
+    "url": "https://notes-mcp-xxxxxx-uw.a.run.app/mcp",
+    "auth": {
+      "type": "google_id_token"
+    }
+  },
+  {
+    "id": "gcloud",
+    "display_name": "Google Cloud CLI MCP",
+    "url": "https://cloudcli.googleapis.com/mcp",
+    "auth": {
+      "type": "google_access_token",
+      "quota_project": "${GOOGLE_CLOUD_PROJECT}"
+    },
+    "read_only": true
+  }
+]
+```
 
 ---
 
@@ -43,7 +89,7 @@ cargo run
 # 或以本地 stdio 模式启动
 cargo run -- --stdio
 
-# 运行全部单元测试与端到端测试
+# 运行全部单元测试、iCloud 集成测试与多子 MCP 联邦集成测试
 cargo test
 ```
 
@@ -51,31 +97,25 @@ cargo test
 
 ## 部署到 Google Cloud Run（`us-west1` + Secret Manager）
 
-> **注意**：Cloud Run 是**区域级（Regional）**服务，对应可用区 `us-west1-c` 的 Cloud Run 区域为 **`us-west1`**（部署脚本已默认设为 `us-west1`，并会自动转换误传的可用区后缀）。
+> **注意**：Cloud Run 是**区域级（Regional）**服务，对应可用区 `us-west1-c` 的 Cloud Run 区域为 **`us-west1`**（部署脚本已默认设为 `us-west1`）。
 
-### 1. 确认服务账号具备 Secret Manager 读取权限
+### 1. 确认服务账号具备权限
+- 对 Secret Manager 中的 `icloud-username`、`icloud-password`（以及子 MCP 所引用的任何 Secret）授予 **`Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`)**。
+- 若挂载了使用 `google_id_token` 的私有 Cloud Run 子 MCP，为 MyMesh 的运行服务账号授予目标子 MCP 的 **`Cloud Run Invoker` (`roles/run.invoker`)**。
 
-在部署前，请确保 Cloud Run 运行时服务账号（默认为 `<PROJECT_NUMBER>-compute@developer.gserviceaccount.com` 或你自定义的服务账号）对 Secret Manager 中的 `icloud-username` 和 `icloud-password` 拥有 **`Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`)** 权限。
-
-### 2. 一键源码部署（默认自动挂载 `icloud-username` 与 `icloud-password`）
+### 2. 一键源码部署
 
 **Windows PowerShell (`deploy.ps1`)：**
-
 ```powershell
-# 可选：若开启公网访问，建议同时设置 Bearer 鉴权密钥（或传入 -AuthTokenSecret <secret-name>）
 $env:MYMESH_AUTH_TOKEN = "your-strong-random-token"
-
 .\deploy.ps1 -ProjectId "<你的GCP_PROJECT_ID>" -Region us-west1 -AllowUnauthenticated
 ```
 
 **Cloud Shell / Linux / macOS (`deploy.sh`)：**
-
 ```bash
 export MYMESH_AUTH_TOKEN="your-strong-random-token"
 PROJECT_ID="<你的GCP_PROJECT_ID>" REGION="us-west1" ALLOW_UNAUTH="true" bash ./deploy.sh
 ```
-
-> 若后续接入了更多个人服务并合并为单个 JSON Secret，也可传 `-ConfigSecret mymesh-config-json`（或 `CONFIG_SECRET=mymesh-config-json`）切换为单 JSON 密钥挂载。
 
 ---
 
