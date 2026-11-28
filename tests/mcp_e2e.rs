@@ -232,11 +232,12 @@ async fn test_unconfigured_providers_only_expose_mymesh_status() {
         auth_token: None,
         allowed_hosts: vec![],
         stateful_sessions: false,
-        icloud: ICloudConfig::default(), // Not configured
+        icloud: ICloudConfig::default(),
+        remotes: vec![],
     });
 
     let ct = CancellationToken::new();
-    let app = build_http_router(config, ct.child_token());
+    let app = build_http_router(config, ct.child_token()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -244,7 +245,7 @@ async fn test_unconfigured_providers_only_expose_mymesh_status() {
     });
 
     let transport = StreamableHttpClientTransport::with_client(
-        reqwest::Client::new(),
+        reqwest::Client::builder().no_proxy().build().unwrap(),
         StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp")),
     );
     let client = ().serve(transport).await.unwrap();
@@ -269,7 +270,6 @@ async fn test_unconfigured_providers_only_expose_mymesh_status() {
 async fn test_end_to_end_mymesh_icloud_flow() {
     install_crypto_provider();
 
-    // 1. Start mock iCloud CalDAV server
     let caldav_state = MockCalDavState::default();
     let caldav_router = Router::new()
         .route(
@@ -285,7 +285,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
         axum::serve(caldav_listener, caldav_router).await.unwrap();
     });
 
-    // 2. Start MyMesh Streamable HTTP server with iCloud configured + Bearer auth
     let config = Arc::new(MeshConfig {
         host: "127.0.0.1".to_string(),
         port: 0,
@@ -299,10 +298,11 @@ async fn test_end_to_end_mymesh_icloud_flow() {
             password: Some("test-app-password".to_string()),
             family_calendar: None,
         },
+        remotes: vec![],
     });
 
     let ct = CancellationToken::new();
-    let mcp_app = build_http_router(config, ct.child_token());
+    let mcp_app = build_http_router(config, ct.child_token()).unwrap();
     let mcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mcp_addr = mcp_listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -310,9 +310,8 @@ async fn test_end_to_end_mymesh_icloud_flow() {
     });
 
     let base_http = format!("http://{mcp_addr}");
-    let http_client = reqwest::Client::new();
+    let http_client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-    // 3. Verify `/health` reports MyMesh brand and enabled `icloud` service
     let health_resp = http_client
         .get(format!("{base_http}/health"))
         .send()
@@ -324,7 +323,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
     assert_eq!(health_json["brand"], "MyMesh");
     assert_eq!(health_json["enabled_services"], serde_json::json!(["icloud"]));
 
-    // 4. Verify `/mcp` enforces Bearer token
     let unauth_resp = http_client
         .post(format!("{base_http}/mcp"))
         .body("{}")
@@ -333,7 +331,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
         .unwrap();
     assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
 
-    // 5. Connect RMCP client with Bearer token
     let transport = StreamableHttpClientTransport::with_client(
         http_client,
         StreamableHttpClientTransportConfig::with_uri(format!("{base_http}/mcp"))
@@ -342,7 +339,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
 
     let mcp_client = ().serve(transport).await.expect("MCP client connect");
 
-    // 6. Verify dynamic tool mounting includes `mymesh_status` + `icloud_*` tools
     let tools = mcp_client.list_all_tools().await.expect("list_all_tools");
     let tool_names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
     assert!(tool_names.contains(&"mymesh_status"));
@@ -351,7 +347,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
     assert!(tool_names.contains(&"icloud_add_calendar_event"));
     assert!(tool_names.contains(&"icloud_list_calendar_events"));
 
-    // 7. Call `icloud_list_calendars`
     let list_cal_res = mcp_client
         .call_tool(CallToolRequestParams::new("icloud_list_calendars"))
         .await
@@ -362,7 +357,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
     assert!(list_cal_text.contains("个人"));
     assert!(!list_cal_text.contains("提醒事项"));
 
-    // 8. Call `icloud_add_family_event`
     let add_res = mcp_client
         .call_tool(
             CallToolRequestParams::new("icloud_add_family_event").with_arguments(object!({
@@ -386,7 +380,6 @@ async fn test_end_to_end_mymesh_icloud_flow() {
         assert!(ics.contains("LOCATION:家里"), "ics was:\n{ics}");
     }
 
-    // 9. Call `icloud_list_calendar_events`
     let query_res = mcp_client
         .call_tool(
             CallToolRequestParams::new("icloud_list_calendar_events").with_arguments(object!({

@@ -104,12 +104,18 @@ impl CalDavClient {
         // Disable automatic redirects so WebDAV methods (PROPFIND/REPORT/PUT) and
         // Basic Auth headers are preserved across iCloud pod redirects (e.g.
         // caldav.icloud.com -> pXX-caldav.icloud.com).
-        let http = reqwest::Client::builder()
+        let is_loopback = Url::parse(&creds.caldav_url).ok().is_some_and(|u| {
+            matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+        });
+        let mut builder = reqwest::Client::builder()
             .redirect(Policy::none())
             .timeout(StdDuration::from_secs(30))
             .connect_timeout(StdDuration::from_secs(10))
-            .user_agent(concat!("mymesh-mcp/", env!("CARGO_PKG_VERSION")))
-            .build()?;
+            .user_agent(concat!("mymesh-mcp/", env!("CARGO_PKG_VERSION")));
+        if is_loopback {
+            builder = builder.no_proxy();
+        }
+        let http = builder.build()?;
 
         Ok(Self { http, creds })
     }
