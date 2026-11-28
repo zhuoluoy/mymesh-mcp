@@ -7,7 +7,7 @@ use url::Url;
 
 pub const DEFAULT_REMOTE_TIMEOUT_SECS: u64 = 30;
 pub const DEFAULT_REMOTE_CATALOG_TTL_SECS: u64 = 300;
-const RESERVED_PREFIXES: &[&str] = &["mymesh", "icloud"];
+const RESERVED_PREFIXES: &[&str] = &["mymesh", "icloud", "bark"];
 
 fn default_true() -> bool {
     true
@@ -307,5 +307,20 @@ mod tests {
             catalog_ttl_secs: 60,
         }]);
         assert!(reserved.is_err());
+
+        let reserved_bark = normalize_and_validate_remotes(vec![RemoteMcpConfig {
+            id: "bark".to_string(),
+            display_name: None,
+            url: "https://example.com/mcp".to_string(),
+            enabled: true,
+            auth: RemoteAuthConfig::None,
+            headers: BTreeMap::new(),
+            include_tools: vec![],
+            exclude_tools: vec![],
+            read_only: false,
+            request_timeout_secs: 10,
+            catalog_ttl_secs: 60,
+        }]);
+        assert!(reserved_bark.is_err());
     }
 }

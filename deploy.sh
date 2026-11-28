@@ -11,6 +11,7 @@ ALLOW_UNAUTH="${ALLOW_UNAUTH:-false}"
 USE_SECRETS="${USE_SECRETS:-true}"
 ICLOUD_USERNAME_SECRET="${ICLOUD_USERNAME_SECRET:-icloud-username}"
 ICLOUD_PASSWORD_SECRET="${ICLOUD_PASSWORD_SECRET:-icloud-password}"
+BARK_DEVICE_KEY_SECRET="${BARK_DEVICE_KEY_SECRET:-}"
 AUTH_TOKEN_SECRET="${AUTH_TOKEN_SECRET:-}"
 CONFIG_SECRET="${CONFIG_SECRET:-}"
 
@@ -43,12 +44,27 @@ fi
 if [[ -n "${ICLOUD_FAMILY_CALENDAR:-}" ]]; then
   ENV_VARS="${ENV_VARS},ICLOUD_FAMILY_CALENDAR=${ICLOUD_FAMILY_CALENDAR}"
 fi
+if [[ -n "${BARK_SERVER_URL:-}" ]]; then
+  ENV_VARS="${ENV_VARS},BARK_SERVER_URL=${BARK_SERVER_URL}"
+fi
+if [[ -n "${BARK_DEFAULT_TITLE:-}" ]]; then
+  ENV_VARS="${ENV_VARS},BARK_DEFAULT_TITLE=${BARK_DEFAULT_TITLE}"
+fi
+if [[ -n "${BARK_DEFAULT_GROUP:-}" ]]; then
+  ENV_VARS="${ENV_VARS},BARK_DEFAULT_GROUP=${BARK_DEFAULT_GROUP}"
+fi
 
 if [[ "${USE_SECRETS}" == "true" ]]; then
   if [[ -n "${CONFIG_SECRET}" ]]; then
     SECRETS="MYMESH_CONFIG_JSON=${CONFIG_SECRET}:latest"
   else
     SECRETS="ICLOUD_USERNAME=${ICLOUD_USERNAME_SECRET}:latest,ICLOUD_PASSWORD=${ICLOUD_PASSWORD_SECRET}:latest"
+  fi
+
+  if [[ -n "${BARK_DEVICE_KEY_SECRET}" ]]; then
+    SECRETS="${SECRETS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY_SECRET}:latest"
+  elif [[ -n "${BARK_DEVICE_KEY:-}" ]]; then
+    ENV_VARS="${ENV_VARS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY}"
   fi
 
   if [[ -n "${AUTH_TOKEN_SECRET}" ]]; then
@@ -59,11 +75,20 @@ if [[ "${USE_SECRETS}" == "true" ]]; then
 
   CMD_ARGS+=(--update-secrets "${SECRETS}")
 else
-  if [[ -z "${ICLOUD_USERNAME:-}" || -z "${ICLOUD_PASSWORD:-}" ]]; then
-    echo "Error: USE_SECRETS=false requires ICLOUD_USERNAME and ICLOUD_PASSWORD env vars."
+  HAS_ICLOUD="false"
+  if [[ -n "${ICLOUD_USERNAME:-}" && -n "${ICLOUD_PASSWORD:-}" ]]; then
+    HAS_ICLOUD="true"
+    ENV_VARS="${ENV_VARS},ICLOUD_USERNAME=${ICLOUD_USERNAME},ICLOUD_PASSWORD=${ICLOUD_PASSWORD}"
+  fi
+  HAS_BARK="false"
+  if [[ -n "${BARK_DEVICE_KEY:-}" ]]; then
+    HAS_BARK="true"
+    ENV_VARS="${ENV_VARS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY}"
+  fi
+  if [[ "${HAS_ICLOUD}" != "true" && "${HAS_BARK}" != "true" ]]; then
+    echo "Error: USE_SECRETS=false requires (ICLOUD_USERNAME and ICLOUD_PASSWORD) or BARK_DEVICE_KEY env vars."
     exit 1
   fi
-  ENV_VARS="${ENV_VARS},ICLOUD_USERNAME=${ICLOUD_USERNAME},ICLOUD_PASSWORD=${ICLOUD_PASSWORD}"
   if [[ -n "${MYMESH_AUTH_TOKEN:-}" ]]; then
     ENV_VARS="${ENV_VARS},MYMESH_AUTH_TOKEN=${MYMESH_AUTH_TOKEN}"
   fi

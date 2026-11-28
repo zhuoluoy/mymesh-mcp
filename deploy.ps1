@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $false)]
     [string]$ProjectId = "",
 
@@ -16,6 +16,9 @@ param(
 
     [Parameter(Mandatory = $false)]
     [string]$ICloudPasswordSecret = "icloud-password",
+
+    [Parameter(Mandatory = $false)]
+    [string]$BarkDeviceKeySecret = "",
 
     [Parameter(Mandatory = $false)]
     [string]$AuthTokenSecret = "",
@@ -57,31 +60,51 @@ if ($ProjectId) {
 }
 
 $EnvVars = @("DEFAULT_TIMEZONE=$Timezone")
-if ($env:ICLOUD_CALDAV_URL)      { $EnvVars += "ICLOUD_CALDAV_URL=$($env:ICLOUD_CALDAV_URL)" }
+if ($env:ICLOUD_CALDAV_URL) { $EnvVars += "ICLOUD_CALDAV_URL=$($env:ICLOUD_CALDAV_URL)" }
 if ($env:ICLOUD_FAMILY_CALENDAR) { $EnvVars += "ICLOUD_FAMILY_CALENDAR=$($env:ICLOUD_FAMILY_CALENDAR)" }
+if ($env:BARK_SERVER_URL) { $EnvVars += "BARK_SERVER_URL=$($env:BARK_SERVER_URL)" }
+if ($env:BARK_DEFAULT_TITLE) { $EnvVars += "BARK_DEFAULT_TITLE=$($env:BARK_DEFAULT_TITLE)" }
+if ($env:BARK_DEFAULT_GROUP) { $EnvVars += "BARK_DEFAULT_GROUP=$($env:BARK_DEFAULT_GROUP)" }
 
 if ($UseEnvVarsInsteadOfSecrets) {
-    if (-not $env:ICLOUD_USERNAME -or -not $env:ICLOUD_PASSWORD) {
-        Write-Error "指定了 -UseEnvVarsInsteadOfSecrets，但当前终端未设置 ICLOUD_USERNAME 或 ICLOUD_PASSWORD。"
+    $HasICloud = [bool]($env:ICLOUD_USERNAME -and $env:ICLOUD_PASSWORD)
+    $HasBark = [bool]($env:BARK_DEVICE_KEY)
+    if (-not $HasICloud -and -not $HasBark) {
+        Write-Error "指定了 -UseEnvVarsInsteadOfSecrets，但当前终端未设置 (ICLOUD_USERNAME + ICLOUD_PASSWORD) 或 BARK_DEVICE_KEY。"
         exit 1
     }
-    $EnvVars += "ICLOUD_USERNAME=$($env:ICLOUD_USERNAME)"
-    $EnvVars += "ICLOUD_PASSWORD=$($env:ICLOUD_PASSWORD)"
+    if ($HasICloud) {
+        $EnvVars += "ICLOUD_USERNAME=$($env:ICLOUD_USERNAME)"
+        $EnvVars += "ICLOUD_PASSWORD=$($env:ICLOUD_PASSWORD)"
+    }
+    if ($HasBark) {
+        $EnvVars += "BARK_DEVICE_KEY=$($env:BARK_DEVICE_KEY)"
+    }
     if ($env:MYMESH_AUTH_TOKEN) {
         $EnvVars += "MYMESH_AUTH_TOKEN=$($env:MYMESH_AUTH_TOKEN)"
     }
-} else {
+}
+else {
     $Secrets = @()
     if ($ConfigSecret) {
         $Secrets += "MYMESH_CONFIG_JSON=${ConfigSecret}:latest"
-    } else {
+    }
+    else {
         $Secrets += "ICLOUD_USERNAME=${ICloudUsernameSecret}:latest"
         $Secrets += "ICLOUD_PASSWORD=${ICloudPasswordSecret}:latest"
     }
 
+    if ($BarkDeviceKeySecret) {
+        $Secrets += "BARK_DEVICE_KEY=${BarkDeviceKeySecret}:latest"
+    }
+    elseif ($env:BARK_DEVICE_KEY) {
+        $EnvVars += "BARK_DEVICE_KEY=$($env:BARK_DEVICE_KEY)"
+    }
+
     if ($AuthTokenSecret) {
         $Secrets += "MYMESH_AUTH_TOKEN=${AuthTokenSecret}:latest"
-    } elseif ($env:MYMESH_AUTH_TOKEN) {
+    }
+    elseif ($env:MYMESH_AUTH_TOKEN) {
         $EnvVars += "MYMESH_AUTH_TOKEN=$($env:MYMESH_AUTH_TOKEN)"
     }
 
@@ -95,7 +118,8 @@ if ($AllowUnauthenticated) {
         Write-Warning "启用了 -AllowUnauthenticated 但未配置 MYMESH_AUTH_TOKEN（或 -AuthTokenSecret），强烈建议配置 Bearer 鉴权保护个人网格接口！"
     }
     $DeployArgs += "--allow-unauthenticated"
-} else {
+}
+else {
     $DeployArgs += "--no-allow-unauthenticated"
 }
 

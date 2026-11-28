@@ -22,6 +22,8 @@ steps:
       - '--port=8080'
       - '--quiet'
       - '--set-env-vars=DEFAULT_TIMEZONE=${_TIMEZONE}'
+      # Optional: if you also store your Bark iPhone push key in Secret Manager (e.g. `bark-device-key`),
+      # append `,BARK_DEVICE_KEY=${_BARK_DEVICE_KEY_SECRET}:latest` to `--update-secrets` below.
       - '--update-secrets=ICLOUD_USERNAME=${_ICLOUD_USERNAME_SECRET}:latest,ICLOUD_PASSWORD=${_ICLOUD_PASSWORD_SECRET}:latest'
 
 substitutions:
