@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory = $false)]
     [string]$ProjectId = "",
 
@@ -18,13 +18,13 @@
     [string]$ICloudPasswordSecret = "icloud-password",
 
     [Parameter(Mandatory = $false)]
-    [string]$BarkDeviceKeySecret = "",
+    [string]$BarkDeviceKeySecret = "bark-device-key",
 
     [Parameter(Mandatory = $false)]
-    [string]$AuthTokenSecret = "",
+    [string]$AuthTokenSecret = "mymesh-auth-token",
 
     [Parameter(Mandatory = $false)]
-    [string]$ConfigSecret = "",
+    [string]$ConfigSecret = "mymesh-config-json",
 
     [Parameter(Mandatory = $false)]
     [switch]$UseEnvVarsInsteadOfSecrets,
@@ -85,13 +85,16 @@ if ($UseEnvVarsInsteadOfSecrets) {
     }
 }
 else {
+    # iCloud secrets and MYMESH_CONFIG_JSON can be mounted together; individual env vars
+    # (e.g. ICLOUD_USERNAME) take priority over the same fields inside MYMESH_CONFIG_JSON.
+    # Pass an empty string (e.g. -ConfigSecret "") to skip mounting a secret.
     $Secrets = @()
-    if ($ConfigSecret) {
-        $Secrets += "MYMESH_CONFIG_JSON=${ConfigSecret}:latest"
-    }
-    else {
+    if ($ICloudUsernameSecret -and $ICloudPasswordSecret) {
         $Secrets += "ICLOUD_USERNAME=${ICloudUsernameSecret}:latest"
         $Secrets += "ICLOUD_PASSWORD=${ICloudPasswordSecret}:latest"
+    }
+    if ($ConfigSecret) {
+        $Secrets += "MYMESH_CONFIG_JSON=${ConfigSecret}:latest"
     }
 
     if ($BarkDeviceKeySecret) {
@@ -108,7 +111,9 @@ else {
         $EnvVars += "MYMESH_AUTH_TOKEN=$($env:MYMESH_AUTH_TOKEN)"
     }
 
-    $DeployArgs += @("--update-secrets", ($Secrets -join ","))
+    if ($Secrets.Count -gt 0) {
+        $DeployArgs += @("--update-secrets", ($Secrets -join ","))
+    }
 }
 
 $DeployArgs += @("--set-env-vars", ($EnvVars -join ","))

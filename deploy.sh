@@ -11,9 +11,9 @@ ALLOW_UNAUTH="${ALLOW_UNAUTH:-false}"
 USE_SECRETS="${USE_SECRETS:-true}"
 ICLOUD_USERNAME_SECRET="${ICLOUD_USERNAME_SECRET:-icloud-username}"
 ICLOUD_PASSWORD_SECRET="${ICLOUD_PASSWORD_SECRET:-icloud-password}"
-BARK_DEVICE_KEY_SECRET="${BARK_DEVICE_KEY_SECRET:-}"
-AUTH_TOKEN_SECRET="${AUTH_TOKEN_SECRET:-}"
-CONFIG_SECRET="${CONFIG_SECRET:-}"
+BARK_DEVICE_KEY_SECRET="${BARK_DEVICE_KEY_SECRET:-bark-device-key}"
+AUTH_TOKEN_SECRET="${AUTH_TOKEN_SECRET:-mymesh-auth-token}"
+CONFIG_SECRET="${CONFIG_SECRET:-mymesh-config-json}"
 
 # Normalize Compute Engine zone (e.g. us-west1-c) -> Cloud Run region (us-west1)
 if [[ "${REGION}" =~ ^([a-z]+-[a-z]+[0-9]+)-[a-z]$ ]]; then
@@ -55,25 +55,32 @@ if [[ -n "${BARK_DEFAULT_GROUP:-}" ]]; then
 fi
 
 if [[ "${USE_SECRETS}" == "true" ]]; then
+  # iCloud secrets and MYMESH_CONFIG_JSON can be mounted together; individual env vars
+  # (e.g. ICLOUD_USERNAME) take priority over the same fields inside MYMESH_CONFIG_JSON.
+  # Set any *_SECRET variable to an empty string to skip mounting it.
+  SECRETS=()
+  if [[ -n "${ICLOUD_USERNAME_SECRET}" && -n "${ICLOUD_PASSWORD_SECRET}" ]]; then
+    SECRETS+=("ICLOUD_USERNAME=${ICLOUD_USERNAME_SECRET}:latest" "ICLOUD_PASSWORD=${ICLOUD_PASSWORD_SECRET}:latest")
+  fi
   if [[ -n "${CONFIG_SECRET}" ]]; then
-    SECRETS="MYMESH_CONFIG_JSON=${CONFIG_SECRET}:latest"
-  else
-    SECRETS="ICLOUD_USERNAME=${ICLOUD_USERNAME_SECRET}:latest,ICLOUD_PASSWORD=${ICLOUD_PASSWORD_SECRET}:latest"
+    SECRETS+=("MYMESH_CONFIG_JSON=${CONFIG_SECRET}:latest")
   fi
 
   if [[ -n "${BARK_DEVICE_KEY_SECRET}" ]]; then
-    SECRETS="${SECRETS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY_SECRET}:latest"
+    SECRETS+=("BARK_DEVICE_KEY=${BARK_DEVICE_KEY_SECRET}:latest")
   elif [[ -n "${BARK_DEVICE_KEY:-}" ]]; then
     ENV_VARS="${ENV_VARS},BARK_DEVICE_KEY=${BARK_DEVICE_KEY}"
   fi
 
   if [[ -n "${AUTH_TOKEN_SECRET}" ]]; then
-    SECRETS="${SECRETS},MYMESH_AUTH_TOKEN=${AUTH_TOKEN_SECRET}:latest"
+    SECRETS+=("MYMESH_AUTH_TOKEN=${AUTH_TOKEN_SECRET}:latest")
   elif [[ -n "${MYMESH_AUTH_TOKEN:-}" ]]; then
     ENV_VARS="${ENV_VARS},MYMESH_AUTH_TOKEN=${MYMESH_AUTH_TOKEN}"
   fi
 
-  CMD_ARGS+=(--update-secrets "${SECRETS}")
+  if (( ${#SECRETS[@]} > 0 )); then
+    CMD_ARGS+=(--update-secrets "$(IFS=,; echo "${SECRETS[*]}")")
+  fi
 else
   HAS_ICLOUD="false"
   if [[ -n "${ICLOUD_USERNAME:-}" && -n "${ICLOUD_PASSWORD:-}" ]]; then
