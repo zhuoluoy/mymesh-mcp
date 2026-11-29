@@ -13,6 +13,7 @@ ICLOUD_USERNAME_SECRET="${ICLOUD_USERNAME_SECRET:-icloud-username}"
 ICLOUD_PASSWORD_SECRET="${ICLOUD_PASSWORD_SECRET:-icloud-password}"
 BARK_DEVICE_KEY_SECRET="${BARK_DEVICE_KEY_SECRET:-bark-device-key}"
 AUTH_TOKEN_SECRET="${AUTH_TOKEN_SECRET:-mymesh-auth-token}"
+OAUTH_PASSWORD_SECRET="${OAUTH_PASSWORD_SECRET:-}"
 CONFIG_SECRET="${CONFIG_SECRET:-mymesh-config-json}"
 
 # Normalize Compute Engine zone (e.g. us-west1-c) -> Cloud Run region (us-west1)
@@ -53,6 +54,24 @@ fi
 if [[ -n "${BARK_DEFAULT_GROUP:-}" ]]; then
   ENV_VARS="${ENV_VARS},BARK_DEFAULT_GROUP=${BARK_DEFAULT_GROUP}"
 fi
+if [[ -n "${MYMESH_PUBLIC_URL:-}" ]]; then
+  ENV_VARS="${ENV_VARS},MYMESH_PUBLIC_URL=${MYMESH_PUBLIC_URL}"
+fi
+if [[ -n "${MYMESH_OAUTH_ENABLED:-}" ]]; then
+  ENV_VARS="${ENV_VARS},MYMESH_OAUTH_ENABLED=${MYMESH_OAUTH_ENABLED}"
+fi
+if [[ -n "${MYMESH_OAUTH_CLIENT_ID:-}" ]]; then
+  ENV_VARS="${ENV_VARS},MYMESH_OAUTH_CLIENT_ID=${MYMESH_OAUTH_CLIENT_ID}"
+fi
+if [[ -n "${MYMESH_OAUTH_CLIENT_SECRET:-}" ]]; then
+  ENV_VARS="${ENV_VARS},MYMESH_OAUTH_CLIENT_SECRET=${MYMESH_OAUTH_CLIENT_SECRET}"
+fi
+if [[ -n "${MYMESH_OAUTH_SECRET:-}" ]]; then
+  ENV_VARS="${ENV_VARS},MYMESH_OAUTH_SECRET=${MYMESH_OAUTH_SECRET}"
+fi
+if [[ -n "${MYMESH_OAUTH_ALLOWED_REDIRECT_URIS:-}" ]]; then
+  ENV_VARS="${ENV_VARS},MYMESH_OAUTH_ALLOWED_REDIRECT_URIS=${MYMESH_OAUTH_ALLOWED_REDIRECT_URIS}"
+fi
 
 if [[ "${USE_SECRETS}" == "true" ]]; then
   # iCloud secrets and MYMESH_CONFIG_JSON can be mounted together; individual env vars
@@ -78,6 +97,12 @@ if [[ "${USE_SECRETS}" == "true" ]]; then
     ENV_VARS="${ENV_VARS},MYMESH_AUTH_TOKEN=${MYMESH_AUTH_TOKEN}"
   fi
 
+  if [[ -n "${OAUTH_PASSWORD_SECRET}" ]]; then
+    SECRETS+=("MYMESH_OAUTH_PASSWORD=${OAUTH_PASSWORD_SECRET}:latest")
+  elif [[ -n "${MYMESH_OAUTH_PASSWORD:-}" ]]; then
+    ENV_VARS="${ENV_VARS},MYMESH_OAUTH_PASSWORD=${MYMESH_OAUTH_PASSWORD}"
+  fi
+
   if (( ${#SECRETS[@]} > 0 )); then
     CMD_ARGS+=(--update-secrets "$(IFS=,; echo "${SECRETS[*]}")")
   fi
@@ -99,6 +124,9 @@ else
   if [[ -n "${MYMESH_AUTH_TOKEN:-}" ]]; then
     ENV_VARS="${ENV_VARS},MYMESH_AUTH_TOKEN=${MYMESH_AUTH_TOKEN}"
   fi
+  if [[ -n "${MYMESH_OAUTH_PASSWORD:-}" ]]; then
+    ENV_VARS="${ENV_VARS},MYMESH_OAUTH_PASSWORD=${MYMESH_OAUTH_PASSWORD}"
+  fi
 fi
 
 CMD_ARGS+=(--set-env-vars "${ENV_VARS}")
@@ -106,6 +134,7 @@ CMD_ARGS+=(--set-env-vars "${ENV_VARS}")
 if [[ "${ALLOW_UNAUTH}" == "true" ]]; then
   CMD_ARGS+=(--allow-unauthenticated)
 else
+  echo "Note: Deploying with --no-allow-unauthenticated. To connect from Google Gemini Web, pass ALLOW_UNAUTH=true (protected by built-in OAuth 2.1 + Bearer auth)."
   CMD_ARGS+=(--no-allow-unauthenticated)
 fi
 

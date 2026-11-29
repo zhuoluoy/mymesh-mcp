@@ -9,7 +9,7 @@ use axum::{
 use chrono_tz::Asia::Shanghai;
 use mymesh_mcp::{
     build_http_router,
-    config::{BarkConfig, ICloudConfig, MeshConfig},
+    config::{BarkConfig, ICloudConfig, MeshConfig, OAuthConfig},
     install_crypto_provider,
 };
 use rmcp::{
@@ -232,6 +232,7 @@ async fn test_unconfigured_providers_only_expose_mymesh_status() {
         auth_token: None,
         allowed_hosts: vec![],
         stateful_sessions: false,
+        oauth: OAuthConfig::default(),
         icloud: ICloudConfig::default(),
         bark: BarkConfig::default(),
         remotes: vec![],
@@ -293,6 +294,7 @@ async fn test_end_to_end_mymesh_icloud_flow() {
         auth_token: Some("mymesh-cloud-run-token".to_string()),
         allowed_hosts: vec![],
         stateful_sessions: false,
+        oauth: OAuthConfig::default(),
         icloud: ICloudConfig {
             caldav_url: format!("http://127.0.0.1:{}/", caldav_addr.port()),
             username: Some("yangzhuoluo@icloud.com".to_string()),
@@ -323,7 +325,10 @@ async fn test_end_to_end_mymesh_icloud_flow() {
     let health_json: serde_json::Value = health_resp.json().await.unwrap();
     assert_eq!(health_json["service"], "mymesh-mcp");
     assert_eq!(health_json["brand"], "MyMesh");
-    assert_eq!(health_json["enabled_services"], serde_json::json!(["icloud"]));
+    assert_eq!(
+        health_json["enabled_services"],
+        serde_json::json!(["icloud"])
+    );
 
     let unauth_resp = http_client
         .post(format!("{base_http}/mcp"))
@@ -370,7 +375,11 @@ async fn test_end_to_end_mymesh_icloud_flow() {
         )
         .await
         .expect("call icloud_add_family_event");
-    assert_ne!(add_res.is_error, Some(true), "unexpected error: {add_res:?}");
+    assert_ne!(
+        add_res.is_error,
+        Some(true),
+        "unexpected error: {add_res:?}"
+    );
 
     {
         let stored = caldav_state.saved_events.lock().unwrap();
@@ -378,7 +387,10 @@ async fn test_end_to_end_mymesh_icloud_flow() {
         let ics = stored.values().next().unwrap();
         assert!(ics.contains("DTSTART:20261128T100000Z"), "ics was:\n{ics}");
         assert!(ics.contains("DTEND:20261128T110000Z"), "ics was:\n{ics}");
-        assert!(ics.contains("SUMMARY:家庭聚餐 (MyMesh 测试)"), "ics was:\n{ics}");
+        assert!(
+            ics.contains("SUMMARY:家庭聚餐 (MyMesh 测试)"),
+            "ics was:\n{ics}"
+        );
         assert!(ics.contains("LOCATION:家里"), "ics was:\n{ics}");
     }
 
@@ -450,6 +462,7 @@ async fn test_end_to_end_mymesh_bark_iphone_push_flow() {
         auth_token: Some("mymesh-bark-token".to_string()),
         allowed_hosts: vec![],
         stateful_sessions: false,
+        oauth: OAuthConfig::default(),
         icloud: ICloudConfig::default(),
         bark: BarkConfig {
             server_url: format!("http://127.0.0.1:{}", bark_addr.port()),
@@ -519,7 +532,11 @@ async fn test_end_to_end_mymesh_bark_iphone_push_flow() {
         )
         .await
         .expect("call bark_push_message");
-    assert_ne!(push_res.is_error, Some(true), "unexpected error: {push_res:?}");
+    assert_ne!(
+        push_res.is_error,
+        Some(true),
+        "unexpected error: {push_res:?}"
+    );
     let push_text = serde_json::to_string(&push_res.content).unwrap();
     assert!(
         !push_text.contains("TestKeyPrimary123456"),

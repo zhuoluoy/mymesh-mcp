@@ -945,6 +945,7 @@ dependencies = [
  "futures",
  "http",
  "reqwest",
+ "ring",
  "rmcp",
  "roxmltree",
  "rustls",

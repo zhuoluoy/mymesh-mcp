@@ -8,7 +8,7 @@ use axum::{
 use chrono_tz::Asia::Shanghai;
 use mymesh_mcp::{
     build_http_router,
-    config::{BarkConfig, ICloudConfig, MeshConfig},
+    config::{BarkConfig, ICloudConfig, MeshConfig, OAuthConfig},
     install_crypto_provider,
     remotes::{RemoteAuthConfig, RemoteMcpConfig},
 };
@@ -83,7 +83,9 @@ impl MockNotesSubMcp {
 
     #[tool(description = "Already prefixed tool to test smart deduplication")]
     async fn notes_ping(&self) -> Result<CallToolResult, McpError> {
-        Ok(CallToolResult::success(vec![ContentBlock::text("notes_pong")]))
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            "notes_pong",
+        )]))
     }
 
     #[tool(description = "Dangerous tool that should be filtered out by exclude_tools")]
@@ -194,9 +196,9 @@ impl ServerHandler for MockNotesSubMcp {
     ) -> Result<ReadResourceResponse, McpError> {
         let body = format!("Content of upstream resource `{}`", request.uri);
         let contents = ResourceContents::text(body, request.uri).with_mime_type("text/markdown");
-        Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![
-            contents,
-        ])))
+        Ok(ReadResourceResponse::Complete(ReadResourceResult::new(
+            vec![contents],
+        )))
     }
 }
 
@@ -205,10 +207,8 @@ async fn require_upstream_headers(headers: HeaderMap, req: Request, next: Next) 
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         == Some("Bearer upstream-notes-secret");
-    let custom_ok = headers
-        .get("x-workspace-id")
-        .and_then(|v| v.to_str().ok())
-        == Some("ws-personal-42");
+    let custom_ok =
+        headers.get("x-workspace-id").and_then(|v| v.to_str().ok()) == Some("ws-personal-42");
 
     if !auth_ok || !custom_ok {
         return (
@@ -277,6 +277,7 @@ async fn test_remote_sub_mcp_federation_tools_prompts_resources_and_fault_isolat
         auth_token: Some("gateway-master-token".to_string()),
         allowed_hosts: vec![],
         stateful_sessions: false,
+        oauth: OAuthConfig::default(),
         icloud: ICloudConfig::default(),
         bark: BarkConfig::default(),
         remotes: vec![

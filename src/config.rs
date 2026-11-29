@@ -9,6 +9,9 @@ use url::Url;
 pub const DEFAULT_ICLOUD_CALDAV_URL: &str = "https://caldav.icloud.com";
 pub const DEFAULT_BARK_SERVER_URL: &str = "https://api.day.app";
 pub const DEFAULT_TIMEZONE_NAME: &str = "Asia/Shanghai";
+pub const DEFAULT_OAUTH_CLIENT_ID: &str = "mymesh-gemini";
+pub const DEFAULT_OAUTH_ACCESS_TOKEN_TTL_SECS: u64 = 86_400;
+pub const DEFAULT_OAUTH_REFRESH_TOKEN_TTL_SECS: u64 = 2_592_000;
 
 /// JSON schema supported by `MYMESH_CONFIG_JSON` (e.g. mounted from a single
 /// Google Cloud Secret Manager secret containing all personal service accounts
@@ -18,17 +21,43 @@ pub struct RawMeshConfigJson {
     #[serde(default)]
     pub auth_token: Option<String>,
     #[serde(default)]
+    pub public_url: Option<String>,
+    #[serde(default)]
     pub default_timezone: Option<String>,
     #[serde(default)]
     pub allowed_hosts: Option<Vec<String>>,
     #[serde(default)]
     pub stateful_sessions: Option<bool>,
     #[serde(default)]
+    pub oauth: Option<RawOAuthConfigJson>,
+    #[serde(default)]
     pub icloud: Option<RawICloudConfigJson>,
     #[serde(default)]
     pub bark: Option<RawBarkConfigJson>,
     #[serde(default)]
     pub remotes: Option<Vec<RemoteMcpConfig>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RawOAuthConfigJson {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub public_url: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub signing_secret: Option<String>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+    #[serde(default)]
+    pub access_token_ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub refresh_token_ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub allowed_redirect_uris: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -243,6 +272,45 @@ pub struct ServiceStatusReport {
 }
 
 #[derive(Debug, Clone)]
+pub struct OAuthConfig {
+    /// Whether built-in single-user OAuth 2.1 authorization endpoints are enabled.
+    /// Defaults to `true` whenever `auth_token` or `oauth.password` is configured.
+    pub enabled: bool,
+    /// Optional explicit public root URL (e.g. `https://mymesh-mcp-xxx.us-west1.run.app`).
+    pub public_url: Option<String>,
+    /// Admin password entered on `/oauth/authorize` (falls back to `auth_token`).
+    pub password: Option<String>,
+    /// Master HMAC-SHA256 signing secret (falls back to `auth_token` or `password`).
+    pub signing_secret: Option<String>,
+    /// Pre-registered static OAuth Client ID (defaults to `mymesh-gemini`).
+    pub client_id: String,
+    /// Optional pre-registered static OAuth Client Secret.
+    pub client_secret: Option<String>,
+    /// Access token TTL in seconds (default 86400 = 24h).
+    pub access_token_ttl_secs: u64,
+    /// Refresh token TTL in seconds (default 2592000 = 30d).
+    pub refresh_token_ttl_secs: u64,
+    /// Additional allowed static OAuth redirect URI prefixes/addresses.
+    pub allowed_redirect_uris: Vec<String>,
+}
+
+impl Default for OAuthConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            public_url: None,
+            password: None,
+            signing_secret: None,
+            client_id: DEFAULT_OAUTH_CLIENT_ID.to_string(),
+            client_secret: None,
+            access_token_ttl_secs: DEFAULT_OAUTH_ACCESS_TOKEN_TTL_SECS,
+            refresh_token_ttl_secs: DEFAULT_OAUTH_REFRESH_TOKEN_TTL_SECS,
+            allowed_redirect_uris: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct MeshConfig {
     pub host: String,
     pub port: u16,
@@ -254,6 +322,8 @@ pub struct MeshConfig {
     pub allowed_hosts: Vec<String>,
     /// Whether legacy MCP clients use in-memory session state (`false` recommended on Cloud Run).
     pub stateful_sessions: bool,
+    /// Built-in stateless single-user OAuth 2.1 configuration (for Google Gemini Web & MCP clients).
+    pub oauth: OAuthConfig,
     /// Apple iCloud service configuration (Calendar / future Reminders & Contacts).
     pub icloud: ICloudConfig,
     /// Apple iPhone push notification configuration via Bark (APNs).
@@ -331,6 +401,94 @@ impl MeshConfig {
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             .or(json_base.stateful_sessions)
             .unwrap_or(false);
+
+        let oauth_json = json_base.oauth.unwrap_or_default();
+        let oauth_public_url = match lookup(&["MYMESH_PUBLIC_URL", "MCP_PUBLIC_URL"])
+            .or_else(|| clean_opt(oauth_json.public_url))
+            .or_else(|| clean_opt(json_base.public_url))
+        {
+            Some(raw) => Some(normalize_public_url(&raw)?),
+            None => None,
+        };
+
+        let raw_oauth_password =
+            lookup(&["MYMESH_OAUTH_PASSWORD"]).or_else(|| clean_opt(oauth_json.password));
+        let oauth_password = match raw_oauth_password {
+            Some(raw) => Some(expand_env_placeholders_with(&raw, &get_env)?),
+            None => auth_token.clone(),
+        };
+
+        let raw_oauth_signing_secret = lookup(&["MYMESH_OAUTH_SECRET", "MYMESH_OAUTH_SIGNING_SECRET"])
+            .or_else(|| clean_opt(oauth_json.signing_secret));
+        let oauth_signing_secret = match raw_oauth_signing_secret {
+            Some(raw) => Some(expand_env_placeholders_with(&raw, &get_env)?),
+            None => auth_token.clone().or_else(|| oauth_password.clone()),
+        };
+
+        let oauth_client_id = lookup(&["MYMESH_OAUTH_CLIENT_ID"])
+            .or_else(|| clean_opt(oauth_json.client_id))
+            .unwrap_or_else(|| DEFAULT_OAUTH_CLIENT_ID.to_string());
+
+        let oauth_client_secret = match lookup(&["MYMESH_OAUTH_CLIENT_SECRET"])
+            .or_else(|| clean_opt(oauth_json.client_secret))
+        {
+            Some(raw) => Some(expand_env_placeholders_with(&raw, &get_env)?),
+            None => None,
+        };
+
+        let access_token_ttl_secs = match lookup(&["MYMESH_OAUTH_ACCESS_TOKEN_TTL_SECS"]) {
+            Some(raw) => raw.parse::<u64>().map_err(|e| {
+                format!("Invalid `MYMESH_OAUTH_ACCESS_TOKEN_TTL_SECS` value `{raw}`: {e}")
+            })?,
+            None => oauth_json
+                .access_token_ttl_secs
+                .unwrap_or(DEFAULT_OAUTH_ACCESS_TOKEN_TTL_SECS),
+        }
+        .max(60);
+
+        let refresh_token_ttl_secs = match lookup(&["MYMESH_OAUTH_REFRESH_TOKEN_TTL_SECS"]) {
+            Some(raw) => raw.parse::<u64>().map_err(|e| {
+                format!("Invalid `MYMESH_OAUTH_REFRESH_TOKEN_TTL_SECS` value `{raw}`: {e}")
+            })?,
+            None => oauth_json
+                .refresh_token_ttl_secs
+                .unwrap_or(DEFAULT_OAUTH_REFRESH_TOKEN_TTL_SECS),
+        }
+        .max(300);
+
+        let allowed_redirect_uris = lookup(&["MYMESH_OAUTH_ALLOWED_REDIRECT_URIS"])
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .or_else(|| {
+                oauth_json.allowed_redirect_uris.map(|list| {
+                    list.into_iter()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+
+        let explicit_oauth_enabled = match lookup(&["MYMESH_OAUTH_ENABLED"]) {
+            Some(raw) => Some(parse_bool_flag("MYMESH_OAUTH_ENABLED", &raw)?),
+            None => oauth_json.enabled,
+        };
+
+        let oauth_enabled = match explicit_oauth_enabled {
+            Some(true) => {
+                if oauth_password.is_none() || oauth_signing_secret.is_none() {
+                    return Err("`MYMESH_OAUTH_ENABLED=true` requires `MYMESH_AUTH_TOKEN` or `MYMESH_OAUTH_PASSWORD` to be configured".to_string());
+                }
+                true
+            }
+            Some(false) => false,
+            None => oauth_password.is_some() && oauth_signing_secret.is_some(),
+        };
 
         let icloud_json = json_base.icloud.unwrap_or_default();
         let icloud_url = lookup(&["ICLOUD_CALDAV_URL", "CALDAV_URL"])
@@ -410,6 +568,17 @@ impl MeshConfig {
             auth_token,
             allowed_hosts,
             stateful_sessions,
+            oauth: OAuthConfig {
+                enabled: oauth_enabled,
+                public_url: oauth_public_url,
+                password: oauth_password,
+                signing_secret: oauth_signing_secret,
+                client_id: oauth_client_id,
+                client_secret: oauth_client_secret,
+                access_token_ttl_secs,
+                refresh_token_ttl_secs,
+                allowed_redirect_uris,
+            },
             icloud: ICloudConfig {
                 caldav_url: icloud_url,
                 username: icloud_username,
@@ -457,6 +626,32 @@ fn non_empty_env(key: &str) -> Option<String> {
 
 fn clean_opt(opt: Option<String>) -> Option<String> {
     opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn parse_bool_flag(name: &str, raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => Ok(true),
+        "0" | "false" | "no" => Ok(false),
+        _ => Err(format!(
+            "Invalid boolean value `{raw}` for `{name}` (expected true/false)"
+        )),
+    }
+}
+
+fn normalize_public_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let parsed = Url::parse(trimmed)
+        .map_err(|e| format!("Invalid `MYMESH_PUBLIC_URL` `{trimmed}`: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "Unsupported `MYMESH_PUBLIC_URL` scheme `{}` (expected http or https)",
+            parsed.scheme()
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(format!("`MYMESH_PUBLIC_URL` `{trimmed}` has no host"));
+    }
+    Ok(trimmed.trim_end_matches('/').to_string())
 }
 
 fn normalize_bark_server_url(raw: &str) -> Result<String, String> {
@@ -615,5 +810,81 @@ mod tests {
             cfg_override.bark.device_key.as_deref(),
             Some("OverrideKey999999")
         );
+    }
+
+    #[test]
+    fn test_oauth_config_defaults_and_overrides() {
+        // 1. Setting auth_token automatically enables OAuth with password/secret fallback
+        let mut env_map = HashMap::new();
+        env_map.insert("MYMESH_AUTH_TOKEN".to_string(), "master-token-123".to_string());
+        let cfg =
+            MeshConfig::from_sources(RawMeshConfigJson::default(), |k| env_map.get(k).cloned())
+                .unwrap();
+        assert!(cfg.oauth.enabled);
+        assert_eq!(cfg.oauth.password.as_deref(), Some("master-token-123"));
+        assert_eq!(
+            cfg.oauth.signing_secret.as_deref(),
+            Some("master-token-123")
+        );
+        assert_eq!(cfg.oauth.client_id, DEFAULT_OAUTH_CLIENT_ID);
+        assert_eq!(
+            cfg.oauth.access_token_ttl_secs,
+            DEFAULT_OAUTH_ACCESS_TOKEN_TTL_SECS
+        );
+        assert_eq!(
+            cfg.oauth.refresh_token_ttl_secs,
+            DEFAULT_OAUTH_REFRESH_TOKEN_TTL_SECS
+        );
+
+        // 2. Explicit OAuth overrides and MYMESH_PUBLIC_URL normalization
+        env_map.insert(
+            "MYMESH_OAUTH_PASSWORD".to_string(),
+            "separate-web-pass".to_string(),
+        );
+        env_map.insert(
+            "MYMESH_PUBLIC_URL".to_string(),
+            "https://mymesh.example.run.app/".to_string(),
+        );
+        env_map.insert(
+            "MYMESH_OAUTH_ACCESS_TOKEN_TTL_SECS".to_string(),
+            "3600".to_string(),
+        );
+        env_map.insert(
+            "MYMESH_OAUTH_ALLOWED_REDIRECT_URIS".to_string(),
+            "https://custom.example.com/cb, http://localhost:3000/cb".to_string(),
+        );
+        let cfg2 =
+            MeshConfig::from_sources(RawMeshConfigJson::default(), |k| env_map.get(k).cloned())
+                .unwrap();
+        assert!(cfg2.oauth.enabled);
+        assert_eq!(cfg2.oauth.password.as_deref(), Some("separate-web-pass"));
+        assert_eq!(
+            cfg2.oauth.public_url.as_deref(),
+            Some("https://mymesh.example.run.app")
+        );
+        assert_eq!(cfg2.oauth.access_token_ttl_secs, 3600);
+        assert_eq!(
+            cfg2.oauth.allowed_redirect_uris,
+            vec![
+                "https://custom.example.com/cb".to_string(),
+                "http://localhost:3000/cb".to_string()
+            ]
+        );
+
+        // 3. Explicit disable
+        env_map.insert("MYMESH_OAUTH_ENABLED".to_string(), "false".to_string());
+        let cfg3 =
+            MeshConfig::from_sources(RawMeshConfigJson::default(), |k| env_map.get(k).cloned())
+                .unwrap();
+        assert!(!cfg3.oauth.enabled);
+
+        // 4. Explicit enable without password/token fails
+        let mut missing_env = HashMap::new();
+        missing_env.insert("MYMESH_OAUTH_ENABLED".to_string(), "true".to_string());
+        let err = MeshConfig::from_sources(RawMeshConfigJson::default(), |k| {
+            missing_env.get(k).cloned()
+        })
+        .unwrap_err();
+        assert!(err.contains("MYMESH_OAUTH_ENABLED=true"));
     }
 }

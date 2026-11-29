@@ -1,9 +1,15 @@
 pub mod config;
 pub mod mcp;
+pub mod oauth;
 pub mod remotes;
 pub mod services;
 
-use crate::{config::MeshConfig, mcp::MyMeshServer, remotes::RemoteMcpHub};
+use crate::{
+    config::MeshConfig,
+    mcp::MyMeshServer,
+    oauth::{OAuthEngine, constant_time_str_eq},
+    remotes::RemoteMcpHub,
+};
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -79,6 +85,7 @@ pub async fn run_http_server(config: Arc<MeshConfig>) -> anyhow::Result<()> {
         enabled_remotes = ?enabled_remotes,
         stateful = config.stateful_sessions,
         auth_enabled = config.auth_token.is_some(),
+        oauth_enabled = config.oauth.enabled,
         default_timezone = %config.default_timezone,
         "MyMesh MCP Streamable HTTP server listening"
     );
@@ -91,9 +98,16 @@ pub async fn run_http_server(config: Arc<MeshConfig>) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Clone)]
+struct AppAuthState {
+    config: Arc<MeshConfig>,
+    oauth: Option<Arc<OAuthEngine>>,
+}
+
 /// Builds the Axum router serving:
 /// - `GET /` and `GET /health`: Cloud Run startup/liveness probe & service mesh summary
-/// - `/mcp`: MCP Streamable HTTP endpoint (with optional Bearer token protection)
+/// - `/.well-known/*` & `/oauth/*`: Optional stateless OAuth 2.1 discovery & authorization endpoints
+/// - `/mcp`: MCP Streamable HTTP endpoint (supporting static Bearer token and OAuth 2.1 tokens)
 pub fn build_http_router(
     config: Arc<MeshConfig>,
     cancellation_token: CancellationToken,
@@ -109,6 +123,12 @@ pub fn build_http_router(
         mcp_http_config = mcp_http_config.with_allowed_hosts(config.allowed_hosts.clone());
     }
 
+    let oauth_engine = if config.oauth.enabled {
+        Some(Arc::new(OAuthEngine::new(config.oauth.clone())?))
+    } else {
+        None
+    };
+
     let template_server = build_mesh_server(config.clone())?;
     let health_hub = template_server.remote_hub.clone();
 
@@ -118,15 +138,20 @@ pub fn build_http_router(
         mcp_http_config,
     );
 
+    let auth_state = AppAuthState {
+        config: config.clone(),
+        oauth: oauth_engine.clone(),
+    };
+
     let mcp_router = Router::new()
         .fallback_service(mcp_service)
         .layer(middleware::from_fn_with_state(
-            config.clone(),
-            bearer_auth_middleware,
+            auth_state,
+            mcp_auth_middleware,
         ));
 
     let health_config = config.clone();
-    Ok(Router::new()
+    let mut router = Router::new()
         .route(
             "/",
             get({
@@ -139,7 +164,13 @@ pub fn build_http_router(
             "/health",
             get(move || health_handler(health_config, health_hub)),
         )
-        .nest("/mcp", mcp_router)
+        .nest("/mcp", mcp_router);
+
+    if let Some(engine) = oauth_engine {
+        router = router.merge(oauth::build_oauth_router(engine));
+    }
+
+    Ok(router
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http()))
 }
@@ -155,6 +186,7 @@ async fn health_handler(
         "brand": "MyMesh",
         "version": env!("CARGO_PKG_VERSION"),
         "mcp_endpoint": "/mcp",
+        "oauth_enabled": config.oauth.enabled,
         "default_timezone": config.default_timezone.name(),
         "enabled_services": config.enabled_service_names(),
         "services": config.service_statuses(),
@@ -162,15 +194,15 @@ async fn health_handler(
     }))
 }
 
-async fn bearer_auth_middleware(
-    State(config): State<Arc<MeshConfig>>,
+async fn mcp_auth_middleware(
+    State(auth_state): State<AppAuthState>,
     headers: HeaderMap,
     request: Request,
     next: Next,
 ) -> Response {
-    let Some(expected_token) = config.auth_token.as_deref() else {
+    if auth_state.config.auth_token.is_none() && auth_state.oauth.is_none() {
         return next.run(request).await;
-    };
+    }
 
     let provided = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -178,33 +210,37 @@ async fn bearer_auth_middleware(
         .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
         .map(str::trim);
 
-    match provided {
-        Some(token) if constant_time_eq(token.as_bytes(), expected_token.as_bytes()) => {
-            next.run(request).await
+    if let Some(token) = provided {
+        if let Some(expected_token) = auth_state.config.auth_token.as_deref()
+            && constant_time_str_eq(token, expected_token)
+        {
+            return next.run(request).await;
         }
-        _ => (
-            StatusCode::UNAUTHORIZED,
-            [(
-                axum::http::header::WWW_AUTHENTICATE,
-                "Bearer realm=\"mymesh-mcp\"",
-            )],
-            Json(serde_json::json!({
-                "error": "Unauthorized: missing or invalid Bearer token"
-            })),
-        )
-            .into_response(),
+        if let Some(engine) = &auth_state.oauth
+            && engine.verify_access_token(token)
+        {
+            return next.run(request).await;
+        }
     }
-}
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    let www_auth = match &auth_state.oauth {
+        Some(engine) => {
+            let origin = engine.resolve_public_origin(&headers);
+            format!(
+                "Bearer realm=\"mymesh-mcp\", resource_metadata=\"{origin}/.well-known/oauth-protected-resource/mcp\""
+            )
+        }
+        None => "Bearer realm=\"mymesh-mcp\"".to_string(),
+    };
+
+    (
+        StatusCode::UNAUTHORIZED,
+        [(axum::http::header::WWW_AUTHENTICATE, www_auth)],
+        Json(serde_json::json!({
+            "error": "Unauthorized: missing or invalid Bearer / OAuth access token"
+        })),
+    )
+        .into_response()
 }
 
 async fn shutdown_signal(token: CancellationToken) {

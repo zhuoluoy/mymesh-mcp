@@ -131,6 +131,26 @@ PROJECT_ID="<你的GCP_PROJECT_ID>" REGION="us-west1" BARK_DEVICE_KEY_SECRET="ba
 
 ## 在 MCP 客户端中接入 MyMesh
 
+### 方式一：在 Google Gemini 网页版中接入（OAuth 2.1 自定义关联应用）
+
+MyMesh 内置了无状态单用户 **OAuth 2.1 + PKCE (`S256`) + RFC 9728 / RFC 8414 / RFC 7591 (DCR)** 授权层，当配置了 `MYMESH_AUTH_TOKEN`（或 `MYMESH_OAUTH_PASSWORD`）时自动启用，适配 Cloud Run 缩容至 0 与多实例部署：
+
+1. **启用公网访问重新部署**（所有 `/mcp` 请求仍由 OAuth 2.1 / Bearer 中间件严格鉴权）：
+   ```powershell
+   .\deploy.ps1 -ProjectId "<你的GCP_PROJECT_ID>" -Region us-west1 -AllowUnauthenticated
+   ```
+   *(若使用 Bash：`PROJECT_ID="<你的GCP_PROJECT_ID>" REGION="us-west1" ALLOW_UNAUTH="true" bash ./deploy.sh`)*
+2. **在 Gemini 网页版添加自定义 MCP**：
+   - 打开 `gemini.google.com` -> 设置 -> 关联的应用 -> 添加自定义应用（或 `gemini.google.com/devmode`）。
+   - 在 **MCP 服务器网址** 中填入带 `/mcp` 路径的完整地址（**注意末尾必须有 `/mcp`**）：
+     ```text
+     https://<你的服务域名>.run.app/mcp
+     ```
+   - 无需展开填写“其他设置”（内置动态客户端注册会自动完成配对）。
+   - 点击 **下一步**，在弹出的 MyMesh 授权确认页输入你的管理口令（默认即 `MYMESH_AUTH_TOKEN` / Secret `mymesh-auth-token` 的值，或单独配置的 `MYMESH_OAUTH_PASSWORD`）即可完成绑定。
+
+### 方式二：在 Cursor / Claude / Gemini CLI 等支持自定义 Header 的客户端接入
+
 ```json
 {
   "mcpServers": {
