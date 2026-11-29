@@ -24,6 +24,9 @@ param(
     [string]$AuthTokenSecret = "mymesh-auth-token",
 
     [Parameter(Mandatory = $false)]
+    [string]$OAuthPasswordSecret = "",
+
+    [Parameter(Mandatory = $false)]
     [string]$ConfigSecret = "mymesh-config-json",
 
     [Parameter(Mandatory = $false)]
@@ -65,6 +68,12 @@ if ($env:ICLOUD_FAMILY_CALENDAR) { $EnvVars += "ICLOUD_FAMILY_CALENDAR=$($env:IC
 if ($env:BARK_SERVER_URL) { $EnvVars += "BARK_SERVER_URL=$($env:BARK_SERVER_URL)" }
 if ($env:BARK_DEFAULT_TITLE) { $EnvVars += "BARK_DEFAULT_TITLE=$($env:BARK_DEFAULT_TITLE)" }
 if ($env:BARK_DEFAULT_GROUP) { $EnvVars += "BARK_DEFAULT_GROUP=$($env:BARK_DEFAULT_GROUP)" }
+if ($env:MYMESH_PUBLIC_URL) { $EnvVars += "MYMESH_PUBLIC_URL=$($env:MYMESH_PUBLIC_URL)" }
+if ($env:MYMESH_OAUTH_ENABLED) { $EnvVars += "MYMESH_OAUTH_ENABLED=$($env:MYMESH_OAUTH_ENABLED)" }
+if ($env:MYMESH_OAUTH_CLIENT_ID) { $EnvVars += "MYMESH_OAUTH_CLIENT_ID=$($env:MYMESH_OAUTH_CLIENT_ID)" }
+if ($env:MYMESH_OAUTH_CLIENT_SECRET) { $EnvVars += "MYMESH_OAUTH_CLIENT_SECRET=$($env:MYMESH_OAUTH_CLIENT_SECRET)" }
+if ($env:MYMESH_OAUTH_SECRET) { $EnvVars += "MYMESH_OAUTH_SECRET=$($env:MYMESH_OAUTH_SECRET)" }
+if ($env:MYMESH_OAUTH_ALLOWED_REDIRECT_URIS) { $EnvVars += "MYMESH_OAUTH_ALLOWED_REDIRECT_URIS=$($env:MYMESH_OAUTH_ALLOWED_REDIRECT_URIS)" }
 
 if ($UseEnvVarsInsteadOfSecrets) {
     $HasICloud = [bool]($env:ICLOUD_USERNAME -and $env:ICLOUD_PASSWORD)
@@ -82,6 +91,9 @@ if ($UseEnvVarsInsteadOfSecrets) {
     }
     if ($env:MYMESH_AUTH_TOKEN) {
         $EnvVars += "MYMESH_AUTH_TOKEN=$($env:MYMESH_AUTH_TOKEN)"
+    }
+    if ($env:MYMESH_OAUTH_PASSWORD) {
+        $EnvVars += "MYMESH_OAUTH_PASSWORD=$($env:MYMESH_OAUTH_PASSWORD)"
     }
 }
 else {
@@ -111,6 +123,13 @@ else {
         $EnvVars += "MYMESH_AUTH_TOKEN=$($env:MYMESH_AUTH_TOKEN)"
     }
 
+    if ($OAuthPasswordSecret) {
+        $Secrets += "MYMESH_OAUTH_PASSWORD=${OAuthPasswordSecret}:latest"
+    }
+    elseif ($env:MYMESH_OAUTH_PASSWORD) {
+        $EnvVars += "MYMESH_OAUTH_PASSWORD=$($env:MYMESH_OAUTH_PASSWORD)"
+    }
+
     if ($Secrets.Count -gt 0) {
         $DeployArgs += @("--update-secrets", ($Secrets -join ","))
     }
@@ -125,6 +144,7 @@ if ($AllowUnauthenticated) {
     $DeployArgs += "--allow-unauthenticated"
 }
 else {
+    Write-Host "提示：当前使用 --no-allow-unauthenticated。若需从 Google Gemini 网页版接入，请改传 -AllowUnauthenticated（将由内置 OAuth 2.1 + Bearer 鉴权层保护）。" -ForegroundColor Yellow
     $DeployArgs += "--no-allow-unauthenticated"
 }
 
